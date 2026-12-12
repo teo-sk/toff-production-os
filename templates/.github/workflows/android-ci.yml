@@ -148,7 +148,7 @@ jobs:
           try:
               text = open(path, "r", errors="replace").read()
           except FileNotFoundError:
-              return
+              sys.exit(0)
           if email:
               text = text.replace(email, "***EMAIL***")
           if password:
@@ -211,6 +211,7 @@ jobs:
             exit 1
           fi
 
+          # Structural gate aligned with templates/scripts/validate.sh NUnit parsing.
           python3 - <<'PY'
           import sys
           import xml.etree.ElementTree as ET
@@ -237,21 +238,60 @@ jobs:
               print(f"::error::No test-run summary in {path} (root={root.tag})")
               sys.exit(1)
 
-          total = node.attrib.get("total") or node.attrib.get("testcasecount") or "?"
-          passed = node.attrib.get("passed") or "?"
-          failed = node.attrib.get("failed") or "0"
-          result = node.attrib.get("result") or node.attrib.get("outcome") or "?"
-          print(f"Edit Mode summary: result={result} total={total} passed={passed} failed={failed}")
-
-          try:
-              if int(float(failed)) > 0:
-                  print("::error::Edit Mode tests reported failures")
+          def attr_int(name):
+              if name not in node.attrib:
+                  print(f"::error::MISSING_ATTR: {name}")
                   sys.exit(1)
-          except ValueError:
-              pass
+              try:
+                  return int(node.attrib[name])
+              except ValueError:
+                  print(f"::error::BAD_ATTR: {name}={node.attrib[name]!r}")
+                  sys.exit(1)
 
-          if str(result).lower() in ("failed", "failure"):
-              print("::error::Edit Mode tests result=failed")
+          total = attr_int("total")
+          passed = attr_int("passed")
+          failed = attr_int("failed")
+          skipped = attr_int("skipped")
+          inconclusive = attr_int("inconclusive") if "inconclusive" in node.attrib else 0
+          result = node.attrib.get("result")
+          if not result:
+              print("::error::MISSING_ATTR: result")
+              sys.exit(1)
+
+          sum_parts = passed + failed + skipped + inconclusive
+          if sum_parts != total:
+              print(
+                  f"::error::COUNT_MISMATCH: passed+failed+skipped+inconclusive={sum_parts} total={total}"
+              )
+              sys.exit(1)
+
+          testcasecount = node.attrib.get("testcasecount")
+          if testcasecount is not None:
+              try:
+                  tc = int(testcasecount)
+              except ValueError:
+                  print(f"::error::BAD_ATTR: testcasecount={testcasecount!r}")
+                  sys.exit(1)
+              if tc != total:
+                  print(f"::error::TESTCASECOUNT_MISMATCH: testcasecount={tc} total={total}")
+                  sys.exit(1)
+
+          print(
+              f"Edit Mode summary: result={result} total={total} passed={passed} "
+              f"failed={failed} skipped={skipped} inconclusive={inconclusive}"
+          )
+
+          if total < 1 or passed < 1:
+              print("::error::INSUFFICIENT: need at least one executed passed test")
+              sys.exit(1)
+          if failed != 0:
+              print(f"::error::FAILURES: failed={failed}")
+              sys.exit(1)
+          if inconclusive != 0:
+              print(f"::error::INCONCLUSIVE: inconclusive={inconclusive}")
+              sys.exit(1)
+          if result != "Passed":
+              print(f"::error::BAD_RESULT: {result}")
               sys.exit(1)
           PY
 
@@ -423,7 +463,7 @@ jobs:
           try:
               text = open(path, "r", errors="replace").read()
           except FileNotFoundError:
-              return
+              sys.exit(0)
           if email:
               text = text.replace(email, "***EMAIL***")
           if password:
@@ -500,12 +540,19 @@ jobs:
             exit 1
           fi
 
+      - name: Upload Android build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-logs
+          path: artifacts/android/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
-          path: |
-            ${{ env.APK_OUTPUT_DIR }}/${{ env.APK_NAME }}
-            artifacts/android/
+          path: ${{ env.APK_OUTPUT_DIR }}/${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 14

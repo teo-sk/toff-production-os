@@ -85,12 +85,17 @@ namespace MyGame.Editor
 
             EditorUserBuildSettings.development = true;
             EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.Generic;
+            // Force an APK (not AAB / Export Project) for this debug-only CI entry point.
+            EditorUserBuildSettings.buildAppBundle = false;
+            EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
 
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
 
             // ARM64 only. Do not set PlayerSettings.Android.createSymbols /
             // AndroidCreateSymbols here — keep this file compiling on base-3 via #if UNITY_ANDROID.
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            // Debug CI must not require a custom keystore (workflow supplies no signing secrets).
+            PlayerSettings.Android.useCustomKeystore = false;
 
             var options = new BuildPlayerOptions
             {

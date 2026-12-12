@@ -137,6 +137,47 @@ if [[ -f "${WF}" ]]; then
   fi
 fi
 
+# Redactors must not use module-level return (SyntaxError under python3 -)
+if [[ -f "${WF}" ]]; then
+  if grep -q 'sys.exit(0)' "${WF}" && ! grep -E '^[[:space:]]+return[[:space:]]*$' "${WF}"; then
+    pass "workflow_redactor_sys_exit"
+  else
+    fail "workflow_redactor_sys_exit" "redactor should use sys.exit(0), not bare return"
+  fi
+fi
+
+# Edit Mode XML gate must require Passed + consistent integer counts
+if [[ -f "${WF}" ]]; then
+  if grep -q 'attr_int("total")' "${WF}" \
+    && grep -q 'result != "Passed"' "${WF}" \
+    && grep -q 'need at least one executed passed test' "${WF}"; then
+    pass "workflow_xml_gate_strict"
+  else
+    fail "workflow_xml_gate_strict" "XML gate missing validate.sh-parity checks"
+  fi
+fi
+
+# Android logs must upload even when the APK step fails
+if [[ -f "${WF}" ]]; then
+  if grep -q 'name: Upload Android build logs' "${WF}" \
+    && grep -A3 'name: Upload Android build logs' "${WF}" | grep -q 'if: always()'; then
+    pass "workflow_android_logs_always"
+  else
+    fail "workflow_android_logs_always" "missing always() Android log artifact upload"
+  fi
+fi
+
+# Debug entry point must force APK output and disable custom keystore
+if [[ -f "${CS}" ]]; then
+  if grep -q 'buildAppBundle = false' "${CS}" \
+    && grep -q 'exportAsGoogleAndroidProject = false' "${CS}" \
+    && grep -q 'useCustomKeystore = false' "${CS}"; then
+    pass "csharp_forces_apk_debug_signing"
+  else
+    fail "csharp_forces_apk_debug_signing" "missing explicit APK / keystore overrides"
+  fi
+fi
+
 echo ""
 echo "======== summary ========"
 echo "passed: ${PASS}"
