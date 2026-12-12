@@ -70,7 +70,7 @@ Bootstrap installs templates into a game repo. It never installs Unity packages,
 | Unity Test Framework | Recommended for Edit Mode evidence |
 | Unity CLI + Pipeline | **Optional** |
 | Unity CLI MCP / legacy AI Assistant MCP | **Optional** |
-| CI | Optional |
+| CI (optional Android templates) | Optional — see [docs/ci-android-unity6.md](docs/ci-android-unity6.md) |
 
 ## Documentation
 
@@ -82,8 +82,10 @@ Bootstrap installs templates into a game repo. It never installs Unity packages,
 | [docs/tooling.md](docs/tooling.md) | Stack overview and mutation hygiene |
 | [docs/unity-tooling.md](docs/unity-tooling.md) | Unity tooling contract, safety, evidence |
 | [docs/validation-strategy.md](docs/validation-strategy.md) | PASS / FAIL / BLOCKED / UNVERIFIED + UTF routes |
+| [docs/ci-android-unity6.md](docs/ci-android-unity6.md) | Unity 6000.3+ Android CI templates (`Unity.Licensing.Client`) |
+| [docs/v0.4-scope.md](docs/v0.4-scope.md) | Locked v0.4 scope (CI templates + `bootstrap --upgrade`) |
 | [docs/studio-vs-project.md](docs/studio-vs-project.md) | Framework vs game ownership |
-| [docs/roadmap.md](docs/roadmap.md) | Deferred work |
+| [docs/roadmap.md](docs/roadmap.md) | Near-term / deferred work |
 | [AGENTS.md](AGENTS.md) | How agents maintain *this* framework repo |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 

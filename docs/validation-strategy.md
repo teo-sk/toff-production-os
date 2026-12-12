@@ -68,6 +68,17 @@ Document in the game repo if needed:
 
 Do not pretend generic support exists when it does not.
 
+### Optional CI: Unity 6000.3+ Android (GitHub Actions)
+
+Portable templates (bootstrap-installable):
+
+- Workflow: `templates/.github/workflows/android-ci.yml`  
+- Build entry: `templates/unity/Editor/AndroidCiBuild.cs` → `Assets/Editor/AndroidCiBuild.cs`
+
+Uses `Unity.Licensing.Client` with secrets `UNITY_EMAIL` / `UNITY_PASSWORD` (not legacy `.ulf`).  
+Edit Mode XML results are verified structurally before the APK job runs.  
+Guide: [ci-android-unity6.md](ci-android-unity6.md).
+
 ## Evidence for Editor tooling / presentation tasks
 
 Minimum:

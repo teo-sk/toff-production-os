@@ -21,6 +21,8 @@ Origin / maintainer: TOFF Games (open-source framework). Do **not** assume adopt
 | [docs/production-pipeline.md](docs/production-pipeline.md) | Lifecycle / stage gates |
 | [docs/studio-vs-project.md](docs/studio-vs-project.md) | Boundary between framework and games |
 | [docs/unity-tooling.md](docs/unity-tooling.md) | Unity tooling contract, backends, safety, evidence |
+| [docs/ci-android-unity6.md](docs/ci-android-unity6.md) | Unity 6000.3+ Android CI adopter guide |
+| [docs/v0.4-scope.md](docs/v0.4-scope.md) | Locked v0.4 scope |
 | [templates/](templates/) | Installable defaults for game repos |
 | [examples/](examples/) | Anonymized reference evidence |
 | [CHANGELOG.md](CHANGELOG.md) | Released framework changes |

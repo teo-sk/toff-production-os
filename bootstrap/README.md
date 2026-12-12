@@ -30,8 +30,11 @@ Install Production OS templates into a Unity game repository.
 5. Skips existing files unless `--force`.  
 6. Renders `AGENTS.md` with verified / inferred / unknown provenance; leaves TODOs for humans.  
 7. Installs Cursor rules, selected docs templates, and `scripts/validate.sh`.  
-8. Writes `docs/production-os-version.txt` with framework version.  
-9. Prints a post-bootstrap report (verified vs inferred vs unknown).  
+8. Installs optional Unity 6000.3+ Android CI templates when missing:  
+   `.github/workflows/android-ci.yml` and `Assets/Editor/AndroidCiBuild.cs`  
+   (customize placeholders; set `UNITY_EMAIL` / `UNITY_PASSWORD` secrets — see `docs/ci-android-unity6.md`).  
+9. Writes `docs/production-os-version.txt` with framework version.  
+10. Prints a post-bootstrap report (verified vs inferred vs unknown).  
 
 **Never** runs against the Production OS repo itself.  
 **Never** installs Unity packages (including Pipeline) or edits gameplay code / scenes / assets / `ProjectSettings`.  
@@ -102,4 +105,5 @@ See [docs/unity-tooling.md](../docs/unity-tooling.md). Bootstrap does **not** in
 1. Confirm every `NEEDS_CONFIRMATION` / `TODO` in `AGENTS.md` and docs.  
 2. Align doc filenames with any existing project convention.  
 3. Configure `scripts/validate.config.sh` if needed.  
-4. Human review before first commit.  
+4. If using Android CI templates: rename `MyGame` / `mygame` placeholders and configure GitHub secrets (`UNITY_EMAIL`, `UNITY_PASSWORD`).  
+5. Human review before first commit.  

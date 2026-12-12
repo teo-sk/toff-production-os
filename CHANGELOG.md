@@ -3,6 +3,23 @@
 All notable changes to TOFF Production OS are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ideas; versioning is [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added (v0.4 PR 1 — ahead of 0.4.0 version bump)
+
+- Locked scope doc: [docs/v0.4-scope.md](docs/v0.4-scope.md) (Android CI templates + `bootstrap --upgrade` in PR 2; orchestrator paused indefinitely).
+- Reusable Unity 6000.3+ Android CI templates:
+  - `templates/.github/workflows/android-ci.yml` — Edit Mode + debug APK via `unityci/editor` Docker and `Unity.Licensing.Client` (`UNITY_EMAIL` / `UNITY_PASSWORD` only).
+  - `templates/unity/Editor/AndroidCiBuild.cs` — headless Development ARM64/IL2CPP APK entry point (`#if UNITY_ANDROID` guards for `base-3` compile safety).
+- Adopter guide: [docs/ci-android-unity6.md](docs/ci-android-unity6.md); links from README, tooling, validation-strategy, roadmap.
+- Bootstrap installs the CI workflow + Editor build script when missing (default skip).
+- Lightweight template YAML parse check: `scripts/tests/run-android-ci-template-tests.sh`.
+
+### Notes
+
+- **`VERSION` stays on 0.3.x** until PR 2 (`bootstrap --upgrade`) cuts **0.4.0**.
+- Headless Game Development Orchestrator remains deferred indefinitely.
+
 ## [0.3.1] — 2026-10-28
 
 ### Public Open Source Cleanup
@@ -64,9 +81,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ideas; v
 
 ### Deferred
 
-- Headless Game Development Orchestrator (consumes this contract later).
-- Shared CI templates and release automation.
-- Automatic template three-way merge (`bootstrap --upgrade`).
+- Headless Game Development Orchestrator (consumes this contract later; paused indefinitely as of v0.4 scope lock — see [docs/v0.4-scope.md](docs/v0.4-scope.md)).
+- Shared CI templates and release automation → **started in Unreleased / v0.4 PR 1**.
+- Automatic template three-way merge (`bootstrap --upgrade`) → **planned for v0.4 PR 2**.
 - Portfolio dashboard / issue-tracker integration.
 
 ## [0.2.0] — 2026-10-27
