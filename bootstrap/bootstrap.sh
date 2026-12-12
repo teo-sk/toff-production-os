@@ -2,6 +2,12 @@
 # Install TOFF Production OS templates into a Unity game repository.
 # Default: non-destructive (skip existing files). Never writes outside TARGET.
 #
+# Modes:
+# - Fresh install (default): copy missing templates; skip existing unless --force.
+# - --upgrade: refresh framework-managed files; add missing project-owned templates
+#   (including new v0.4 Android CI files); never overwrite project-owned paths
+#   unless --force; update docs/production-os-version.txt to the framework VERSION.
+#
 # Safety policy (conservative):
 # - Target must resolve to a canonical directory; writes stay physically inside it.
 # - Managed destination paths must not contain symlink components (including the
@@ -22,20 +28,33 @@ TEMPLATES="${OS_ROOT}/templates"
 
 DRY_RUN=0
 FORCE=0
+UPGRADE=0
 TARGET=""
 
 usage() {
   cat <<EOF
 Usage: bootstrap.sh [options] <target-game-repo>
 
-Install Production OS templates into an existing or new Unity game Git repo.
+Install or upgrade Production OS templates in an existing or new Unity game Git repo.
 
 Options:
   --dry-run   Print actions only; write nothing
-  --force     Overwrite existing managed files (destructive for those paths)
+  --force     Overwrite existing managed / project-owned files (destructive for those paths)
+  --upgrade   Non-destructive upgrade: refresh framework-managed files, add missing
+              project-owned templates, update the installed version stamp
   --help      Show this help
 
 Defaults are non-destructive: existing files are skipped unless --force.
+With --upgrade, framework-managed files are refreshed; project-owned files are
+preserved unless --force. Combine with --dry-run to preview an upgrade plan.
+
+File classes (upgrade):
+  framework-managed  Cursor safety/coding rules, validate.sh, feature/ADR templates
+                     — updated on --upgrade
+  project-owned      AGENTS.md, unity-architecture.mdc, game docs (status/GDD/…),
+                     Android CI workflow + Editor build script when already present
+                     — preserved on --upgrade; added only when missing
+                     (use --force to overwrite)
 
 Safety:
   - Refuses the Production OS repository itself.
@@ -101,6 +120,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
+    --upgrade) UPGRADE=1; shift ;;
     --help|-h) usage; exit 0 ;;
     --) shift; break ;;
     -*) die "unknown option: $1 (see --help)" ;;
@@ -124,6 +144,7 @@ fi
 OS_ABS="$(canonical_existing "${OS_ROOT}")"
 
 # Resolve target absolute path without writing (dry-run may target a missing dir).
+# --upgrade requires an existing target directory.
 if [[ -e "${TARGET}" || -L "${TARGET}" ]]; then
   if [[ -L "${TARGET}" ]]; then
     die "refusing symlinked target path: ${TARGET} (pass the real repository directory)"
@@ -133,6 +154,9 @@ if [[ -e "${TARGET}" || -L "${TARGET}" ]]; then
   fi
   TARGET_ABS="$(canonical_existing "${TARGET}")"
 else
+  if [[ "${UPGRADE}" -eq 1 ]]; then
+    die "--upgrade requires an existing target directory: ${TARGET}"
+  fi
   parent_dir="$(dirname "${TARGET}")"
   base_name="$(basename "${TARGET}")"
   if [[ -d "${parent_dir}" ]]; then
@@ -161,6 +185,9 @@ fi
 INSTALLED=()
 SKIPPED=()
 WOULD_OVERWRITE=()
+UPDATED=()
+ADDED=()
+PRESERVED=()
 DISCOVERED=()
 VERIFIED=()
 INFERRED=()
@@ -169,10 +196,50 @@ UNKNOWN=()
 record_install() { INSTALLED+=("$1"); }
 record_skip() { SKIPPED+=("$1"); }
 record_overwrite() { WOULD_OVERWRITE+=("$1"); }
+record_updated() { UPDATED+=("$1"); }
+record_added() { ADDED+=("$1"); }
+record_preserved() { PRESERVED+=("$1"); }
 discover() { DISCOVERED+=("$1"); }
 note_verified() { VERIFIED+=("$1"); }
 note_inferred() { INFERRED+=("$1"); }
 note_unknown() { UNKNOWN+=("$1"); }
+
+# Read installed Production OS version from the target marker (legacy-safe).
+# Prints: version string, or "unknown" when missing/unreadable.
+detect_installed_version() {
+  local marker="${TARGET_ABS}/docs/production-os-version.txt"
+  local line=""
+  local ver=""
+
+  if [[ ! -f "${marker}" ]]; then
+    printf '%s\n' "unknown"
+    return 0
+  fi
+  if [[ -L "${marker}" ]]; then
+    # Symlink marker is a safety issue later; version detect still reports unknown.
+    printf '%s\n' "unknown"
+    return 0
+  fi
+
+  # Preferred: "toff-production-os X.Y.Z"
+  line="$(head -n 1 "${marker}" 2>/dev/null || true)"
+  if [[ "${line}" =~ [Tt][Oo][Ff][Ff]-production-os[[:space:]]+([0-9]+([.][0-9A-Za-z+-]*)*) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  # Legacy / loose: first semver-ish token on first non-empty line
+  ver="$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p; T; q' "${marker}" 2>/dev/null || true)"
+  if [[ -n "${ver}" ]]; then
+    printf '%s\n' "${ver}"
+    return 0
+  fi
+  printf '%s\n' "unknown"
+}
+
+INSTALLED_VERSION="unknown"
+if [[ -d "${TARGET_ABS}" ]]; then
+  INSTALLED_VERSION="$(detect_installed_version)"
+fi
 
 # Exact Git repository identity: if Git applies to this path, toplevel must equal target.
 enforce_git_identity() {
@@ -281,6 +348,12 @@ SCENE_CANDIDATES=()
 
 enforce_git_identity
 
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  discover "mode: upgrade (detected_installed_version=${INSTALLED_VERSION} -> target=${OS_VERSION})"
+else
+  discover "mode: install"
+fi
+
 if [[ -f "${TARGET_ABS}/ProjectSettings/ProjectVersion.txt" ]]; then
   discover "unity-project: yes (ProjectSettings/ProjectVersion.txt present)"
   note_verified "unity-project: ProjectSettings/ProjectVersion.txt"
@@ -302,10 +375,10 @@ else
 fi
 
 if [[ -f "${TARGET_ABS}/AGENTS.md" ]]; then
-  discover "existing AGENTS.md: yes (protected unless --force)"
+  discover "existing AGENTS.md: yes (project-owned; protected on --upgrade unless --force)"
 fi
 if [[ -d "${TARGET_ABS}/.cursor/rules" ]]; then
-  discover "existing .cursor/rules: yes (protected unless --force)"
+  discover "existing .cursor/rules: yes (framework rules refresh on --upgrade; unity-architecture is project-owned)"
 fi
 
 # Directory basename is a suggestion only — never treated as confirmed product identity.
@@ -356,68 +429,6 @@ render_agents() {
     "${src}" > "${out}"
 }
 
-install_file() {
-  local src="$1"
-  local dest="$2"
-  local mode="${3:-copy}" # copy | agents
-
-  assert_safe_destination "${dest}"
-
-  if [[ -e "${dest}" || -L "${dest}" ]]; then
-    # Existing symlink destinations are never overwritten (would follow / clobber outside).
-    if [[ -L "${dest}" ]]; then
-      die "refusing to write through symlinked destination: ${dest}"
-    fi
-    if [[ "${FORCE}" -eq 1 ]]; then
-      # Re-validate immediately before write (--force does not bypass safety).
-      assert_safe_destination "${dest}"
-      record_overwrite "${dest}"
-      action "overwrite ${dest}"
-      if [[ "${DRY_RUN}" -eq 0 ]]; then
-        safe_mkdir_parent "${dest}"
-        if [[ "${mode}" == "agents" ]]; then
-          render_agents "${dest}"
-        else
-          cp "${src}" "${dest}"
-        fi
-        if [[ "${dest}" == *.sh ]]; then
-          chmod +x "${dest}"
-        fi
-      fi
-      record_install "${dest} (overwritten)"
-    else
-      record_skip "${dest} (exists; use --force to overwrite)"
-      action "skip existing ${dest}"
-    fi
-    return 0
-  fi
-
-  action "install ${dest}"
-  if [[ "${DRY_RUN}" -eq 0 ]]; then
-    safe_mkdir_parent "${dest}"
-    if [[ "${mode}" == "agents" ]]; then
-      render_agents "${dest}"
-    else
-      cp "${src}" "${dest}"
-    fi
-    if [[ "${dest}" == *.sh ]]; then
-      chmod +x "${dest}"
-    fi
-  fi
-  record_install "${dest}"
-}
-
-# --- Install plan ------------------------------------------------------------
-
-install_file "${TEMPLATES}/AGENTS.template.md" "${TARGET_ABS}/AGENTS.md" agents
-
-install_file "${TEMPLATES}/cursor/rules/task-delivery.mdc" "${TARGET_ABS}/.cursor/rules/task-delivery.mdc"
-install_file "${TEMPLATES}/cursor/rules/unity-mcp-safety.mdc" "${TARGET_ABS}/.cursor/rules/unity-mcp-safety.mdc"
-install_file "${TEMPLATES}/cursor/rules/unity-architecture.mdc" "${TARGET_ABS}/.cursor/rules/unity-architecture.mdc"
-install_file "${TEMPLATES}/cursor/rules/coding-and-tests.mdc" "${TARGET_ABS}/.cursor/rules/coding-and-tests.mdc"
-install_file "${TEMPLATES}/cursor/rules/assets-and-scenes.mdc" "${TARGET_ABS}/.cursor/rules/assets-and-scenes.mdc"
-
-# Docs — only if missing (selective)
 render_placeholders_to() {
   local src="$1"
   local dest="$2"
@@ -431,21 +442,79 @@ render_placeholders_to() {
     "${src}" > "${dest}"
 }
 
-install_rendered_doc() {
+# Write content to dest (copy or render). Caller must have already decided to write.
+write_managed_file() {
   local src="$1"
   local dest="$2"
+  local mode="${3:-copy}" # copy | agents | rendered
+
+  safe_mkdir_parent "${dest}"
+  case "${mode}" in
+    agents) render_agents "${dest}" ;;
+    rendered) render_placeholders_to "${src}" "${dest}" ;;
+    *) cp "${src}" "${dest}" ;;
+  esac
+  if [[ "${dest}" == *.sh ]]; then
+    chmod +x "${dest}"
+  fi
+}
+
+# ownership: framework | project
+# Fresh install: skip existing unless --force (both classes).
+# Upgrade:
+#   framework → update existing (refresh); add if missing
+#   project   → preserve existing unless --force; add if missing
+install_managed() {
+  local src="$1"
+  local dest="$2"
+  local ownership="${3:-framework}" # framework | project
+  local mode="${4:-copy}"           # copy | agents | rendered
+  local rel="${dest#"${TARGET_ABS}/"}"
+
   assert_safe_destination "${dest}"
+
   if [[ -e "${dest}" || -L "${dest}" ]]; then
     if [[ -L "${dest}" ]]; then
       die "refusing to write through symlinked destination: ${dest}"
     fi
+
+    if [[ "${UPGRADE}" -eq 1 ]]; then
+      if [[ "${ownership}" == "framework" ]]; then
+        assert_safe_destination "${dest}"
+        record_overwrite "${dest}"
+        action "upgrade update ${rel} (framework-managed)"
+        if [[ "${DRY_RUN}" -eq 0 ]]; then
+          write_managed_file "${src}" "${dest}" "${mode}"
+        fi
+        record_updated "${rel}"
+        record_install "${dest} (upgraded)"
+        return 0
+      fi
+      # project-owned on upgrade
+      if [[ "${FORCE}" -eq 1 ]]; then
+        assert_safe_destination "${dest}"
+        record_overwrite "${dest}"
+        action "upgrade overwrite ${rel} (project-owned; --force)"
+        if [[ "${DRY_RUN}" -eq 0 ]]; then
+          write_managed_file "${src}" "${dest}" "${mode}"
+        fi
+        record_updated "${rel}"
+        record_install "${dest} (overwritten)"
+      else
+        record_preserved "${rel}"
+        record_skip "${dest} (project-owned; preserved on --upgrade)"
+        action "preserve ${rel} (project-owned)"
+      fi
+      return 0
+    fi
+
+    # Fresh install path
     if [[ "${FORCE}" -eq 1 ]]; then
       assert_safe_destination "${dest}"
       record_overwrite "${dest}"
       action "overwrite ${dest}"
       if [[ "${DRY_RUN}" -eq 0 ]]; then
-        safe_mkdir_parent "${dest}"
-        render_placeholders_to "${src}" "${dest}"
+        write_managed_file "${src}" "${dest}" "${mode}"
       fi
       record_install "${dest} (overwritten)"
     else
@@ -454,67 +523,146 @@ install_rendered_doc() {
     fi
     return 0
   fi
-  action "install ${dest}"
-  if [[ "${DRY_RUN}" -eq 0 ]]; then
-    safe_mkdir_parent "${dest}"
-    render_placeholders_to "${src}" "${dest}"
+
+  # Missing destination → install / add
+  if [[ "${UPGRADE}" -eq 1 ]]; then
+    action "upgrade add ${rel} (${ownership})"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+      write_managed_file "${src}" "${dest}" "${mode}"
+    fi
+    record_added "${rel}"
+    record_install "${dest}"
+  else
+    action "install ${dest}"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+      write_managed_file "${src}" "${dest}" "${mode}"
+    fi
+    record_install "${dest}"
   fi
-  record_install "${dest}"
 }
 
-install_rendered_doc "${TEMPLATES}/docs/status.template.md" "${TARGET_ABS}/docs/00-status.md"
-install_rendered_doc "${TEMPLATES}/docs/gdd.template.md" "${TARGET_ABS}/docs/GDD.md"
-install_rendered_doc "${TEMPLATES}/docs/architecture.template.md" "${TARGET_ABS}/docs/ARCHITECTURE.md"
-install_rendered_doc "${TEMPLATES}/docs/art-direction.template.md" "${TARGET_ABS}/docs/03-art-direction.md"
-install_rendered_doc "${TEMPLATES}/docs/qa-plan.template.md" "${TARGET_ABS}/docs/05-qa-plan.md"
-install_rendered_doc "${TEMPLATES}/docs/release-plan.template.md" "${TARGET_ABS}/docs/06-release-plan.md"
-install_file "${TEMPLATES}/docs/feature.template.md" "${TARGET_ABS}/docs/features/_template.md"
-install_file "${TEMPLATES}/docs/adr.template.md" "${TARGET_ABS}/docs/decisions/ADR-000-template.md"
-install_file "${TEMPLATES}/docs/tooling-completion-report.template.md" "${TARGET_ABS}/docs/features/_tooling-completion-report.md"
+# --- Install / upgrade plan --------------------------------------------------
 
-install_file "${TEMPLATES}/scripts/validate.sh" "${TARGET_ABS}/scripts/validate.sh"
-install_file "${TEMPLATES}/scripts/validate.config.sh.example" "${TARGET_ABS}/scripts/validate.config.sh.example"
+# Project-owned: game identity + customized architecture + game docs + CI adapters
+install_managed "${TEMPLATES}/AGENTS.template.md" "${TARGET_ABS}/AGENTS.md" project agents
+install_managed "${TEMPLATES}/cursor/rules/unity-architecture.mdc" "${TARGET_ABS}/.cursor/rules/unity-architecture.mdc" project
 
-# Optional Unity 6000.3+ Android CI (GitHub Actions) — skip if already present
-install_file "${TEMPLATES}/.github/workflows/android-ci.yml" "${TARGET_ABS}/.github/workflows/android-ci.yml"
-install_file "${TEMPLATES}/unity/Editor/AndroidCiBuild.cs" "${TARGET_ABS}/Assets/Editor/AndroidCiBuild.cs"
+# Framework-managed Cursor rules (safety / delivery / coding / assets)
+install_managed "${TEMPLATES}/cursor/rules/task-delivery.mdc" "${TARGET_ABS}/.cursor/rules/task-delivery.mdc" framework
+install_managed "${TEMPLATES}/cursor/rules/unity-mcp-safety.mdc" "${TARGET_ABS}/.cursor/rules/unity-mcp-safety.mdc" framework
+install_managed "${TEMPLATES}/cursor/rules/coding-and-tests.mdc" "${TARGET_ABS}/.cursor/rules/coding-and-tests.mdc" framework
+install_managed "${TEMPLATES}/cursor/rules/assets-and-scenes.mdc" "${TARGET_ABS}/.cursor/rules/assets-and-scenes.mdc" framework
 
-# Marker file recording OS version (do not overwrite without force)
+# Project-owned game docs (rendered placeholders on first install / missing only)
+install_managed "${TEMPLATES}/docs/status.template.md" "${TARGET_ABS}/docs/00-status.md" project rendered
+install_managed "${TEMPLATES}/docs/gdd.template.md" "${TARGET_ABS}/docs/GDD.md" project rendered
+install_managed "${TEMPLATES}/docs/architecture.template.md" "${TARGET_ABS}/docs/ARCHITECTURE.md" project rendered
+install_managed "${TEMPLATES}/docs/art-direction.template.md" "${TARGET_ABS}/docs/03-art-direction.md" project rendered
+install_managed "${TEMPLATES}/docs/qa-plan.template.md" "${TARGET_ABS}/docs/05-qa-plan.md" project rendered
+install_managed "${TEMPLATES}/docs/release-plan.template.md" "${TARGET_ABS}/docs/06-release-plan.md" project rendered
+
+# Framework-managed doc templates / scripts
+install_managed "${TEMPLATES}/docs/feature.template.md" "${TARGET_ABS}/docs/features/_template.md" framework
+install_managed "${TEMPLATES}/docs/adr.template.md" "${TARGET_ABS}/docs/decisions/ADR-000-template.md" framework
+install_managed "${TEMPLATES}/docs/tooling-completion-report.template.md" "${TARGET_ABS}/docs/features/_tooling-completion-report.md" framework
+install_managed "${TEMPLATES}/scripts/validate.sh" "${TARGET_ABS}/scripts/validate.sh" framework
+install_managed "${TEMPLATES}/scripts/validate.config.sh.example" "${TARGET_ABS}/scripts/validate.config.sh.example" framework
+
+# Optional Unity 6000.3+ Android CI — project-owned once present; add when missing
+install_managed "${TEMPLATES}/.github/workflows/android-ci.yml" "${TARGET_ABS}/.github/workflows/android-ci.yml" project
+install_managed "${TEMPLATES}/unity/Editor/AndroidCiBuild.cs" "${TARGET_ABS}/Assets/Editor/AndroidCiBuild.cs" project
+
+# Marker file recording OS version
 MARKER="${TARGET_ABS}/docs/production-os-version.txt"
+MARKER_REL="docs/production-os-version.txt"
 assert_safe_destination "${MARKER}"
-if [[ -e "${MARKER}" || -L "${MARKER}" ]]; then
+
+write_version_marker() {
+  local boot_utc="$1"
+  local upgraded_line="${2:-}"
+  {
+    printf 'toff-production-os %s\n' "${OS_VERSION}"
+    printf 'bootstrapped_utc %s\n' "${boot_utc}"
+    if [[ -n "${upgraded_line}" ]]; then
+      printf 'upgraded_utc %s\n' "${upgraded_line}"
+    fi
+  } > "${MARKER}"
+}
+
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  # Always ensure marker reflects OS_VERSION on upgrade; keep prior bootstrapped_utc when present.
   if [[ -L "${MARKER}" ]]; then
     die "refusing to write through symlinked destination: ${MARKER}"
   fi
-  if [[ "${FORCE}" -ne 1 ]]; then
-    record_skip "${MARKER} (exists)"
-  else
-    assert_safe_destination "${MARKER}"
-    action "overwrite ${MARKER}"
+  marker_needs_write=1
+  prior_boot=""
+  if [[ -f "${MARKER}" ]]; then
+    prior_boot="$(sed -n 's/^bootstrapped_utc[[:space:]]*//p' "${MARKER}" | head -n 1 | tr -d '\r')"
+    current_stamp="$(detect_installed_version)"
+    # Idempotent when already at target version: leave marker bytes unchanged.
+    if [[ "${current_stamp}" == "${OS_VERSION}" ]]; then
+      marker_needs_write=0
+      record_preserved "${MARKER_REL}"
+      action "preserve ${MARKER_REL} (already ${OS_VERSION})"
+    fi
+  fi
+  if [[ "${marker_needs_write}" -eq 1 ]]; then
+    action "upgrade update ${MARKER_REL} (${INSTALLED_VERSION} -> ${OS_VERSION})"
     if [[ "${DRY_RUN}" -eq 0 ]]; then
       safe_mkdir_parent "${MARKER}"
-      printf 'toff-production-os %s\nbootstrapped_utc %s\n' "${OS_VERSION}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${MARKER}"
+      if [[ -z "${prior_boot}" ]]; then
+        prior_boot="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      fi
+      write_version_marker "${prior_boot}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     fi
-    record_install "${MARKER} (overwritten)"
+    record_updated "${MARKER_REL}"
+    record_install "${MARKER} (version stamp)"
   fi
 else
-  action "write ${MARKER}"
-  if [[ "${DRY_RUN}" -eq 0 ]]; then
-    safe_mkdir_parent "${MARKER}"
-    printf 'toff-production-os %s\nbootstrapped_utc %s\n' "${OS_VERSION}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${MARKER}"
+  # Fresh install marker behavior (unchanged semantics)
+  if [[ -e "${MARKER}" || -L "${MARKER}" ]]; then
+    if [[ -L "${MARKER}" ]]; then
+      die "refusing to write through symlinked destination: ${MARKER}"
+    fi
+    if [[ "${FORCE}" -ne 1 ]]; then
+      record_skip "${MARKER} (exists)"
+    else
+      assert_safe_destination "${MARKER}"
+      action "overwrite ${MARKER}"
+      if [[ "${DRY_RUN}" -eq 0 ]]; then
+        safe_mkdir_parent "${MARKER}"
+        write_version_marker "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ""
+      fi
+      record_install "${MARKER} (overwritten)"
+    fi
+  else
+    action "write ${MARKER}"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+      safe_mkdir_parent "${MARKER}"
+      write_version_marker "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ""
+    fi
+    record_install "${MARKER}"
   fi
-  record_install "${MARKER}"
 fi
 
 # --- Report ------------------------------------------------------------------
 
 echo ""
-echo "======== Production OS bootstrap report ========"
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  echo "======== Production OS upgrade report ========"
+else
+  echo "======== Production OS bootstrap report ========"
+fi
 echo "os_root:     ${OS_ABS}"
 echo "os_version:  ${OS_VERSION}"
 echo "target:      ${TARGET_ABS}"
 echo "dry_run:     ${DRY_RUN}"
 echo "force:       ${FORCE}"
+echo "upgrade:     ${UPGRADE}"
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  echo "detected:    ${INSTALLED_VERSION}"
+  echo "target_ver:  ${OS_VERSION}"
+fi
 echo ""
 echo "Configuration provenance:"
 echo "  game-name:     ${GAME_NAME_STATUS}"
@@ -533,11 +681,24 @@ echo ""
 echo "Discovered:"
 for d in "${DISCOVERED[@]}"; do echo "  - ${d}"; done
 echo ""
-echo "Installed / would install:"
-if ((${#INSTALLED[@]})); then printf '  - %s\n' "${INSTALLED[@]}"; else echo "  (none)"; fi
-echo ""
-echo "Skipped:"
-if ((${#SKIPPED[@]})); then printf '  - %s\n' "${SKIPPED[@]}"; else echo "  (none)"; fi
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  echo "Would update / updated (framework-managed or --force):"
+  if ((${#UPDATED[@]})); then printf '  - %s\n' "${UPDATED[@]}"; else echo "  (none)"; fi
+  echo ""
+  echo "Would add / added (missing templates):"
+  if ((${#ADDED[@]})); then printf '  - %s\n' "${ADDED[@]}"; else echo "  (none)"; fi
+  echo ""
+  echo "Preserved / skipped (project-owned):"
+  if ((${#PRESERVED[@]})); then printf '  - %s\n' "${PRESERVED[@]}"; else echo "  (none)"; fi
+  echo ""
+  echo "Upgrade summary: ${INSTALLED_VERSION} -> ${OS_VERSION} | updated=${#UPDATED[@]} added=${#ADDED[@]} preserved=${#PRESERVED[@]}"
+else
+  echo "Installed / would install:"
+  if ((${#INSTALLED[@]})); then printf '  - %s\n' "${INSTALLED[@]}"; else echo "  (none)"; fi
+  echo ""
+  echo "Skipped:"
+  if ((${#SKIPPED[@]})); then printf '  - %s\n' "${SKIPPED[@]}"; else echo "  (none)"; fi
+fi
 echo ""
 echo "Next steps:"
 echo "  1. Confirm NEEDS_CONFIRMATION / TODO placeholders in AGENTS.md and docs."
@@ -547,4 +708,7 @@ echo "  4. Optional Android CI: customize .github/workflows/android-ci.yml + Ass
 echo "     set GitHub secrets UNITY_EMAIL and UNITY_PASSWORD (see docs/ci-android-unity6.md in Production OS)."
 echo "  5. Optional: run Production OS scripts/unity-capability-detect.sh against this project (read-only)."
 echo "  6. Do not commit until a human reviews the diff."
+if [[ "${UPGRADE}" -eq 1 ]]; then
+  echo "  7. Review updated framework-managed files; re-apply intentional local edits if any."
+fi
 echo "================================================"

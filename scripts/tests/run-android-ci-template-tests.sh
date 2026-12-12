@@ -117,12 +117,18 @@ if [[ -f "${SCOPE}" ]]; then
   fi
 fi
 
-# VERSION must not jump to 0.4.0 in this PR
+# VERSION is cut to 0.4.0 together with bootstrap --upgrade
 VER="$(tr -d '[:space:]' < "${OS_ROOT}/VERSION")"
 if [[ "${VER}" == "0.4.0" ]]; then
-  fail "version_not_bumped_yet" "VERSION is 0.4.0; PR 1 must keep 0.3.x until bootstrap --upgrade"
+  pass "version_0_4_0"
 else
-  pass "version_not_bumped_yet"
+  fail "version_0_4_0" "expected VERSION=0.4.0, got ${VER}"
+fi
+if grep -q -- '--upgrade' "${OS_ROOT}/bootstrap/bootstrap.sh" \
+  && "${OS_ROOT}/bootstrap/bootstrap.sh" --help 2>/dev/null | grep -q -- '--upgrade'; then
+  pass "bootstrap_upgrade_documented"
+else
+  fail "bootstrap_upgrade_documented" "bootstrap missing --upgrade"
 fi
 
 # Workflow must stay on Licensing.Client (not legacy UNITY_LICENSE secret wiring)

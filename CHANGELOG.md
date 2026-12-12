@@ -3,21 +3,36 @@
 All notable changes to TOFF Production OS are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ideas; versioning is [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] — 2026-12-12
 
-### Added (v0.4 PR 1 — ahead of 0.4.0 version bump)
+### Added
 
-- Locked scope doc: [docs/v0.4-scope.md](docs/v0.4-scope.md) (Android CI templates + `bootstrap --upgrade` in PR 2; orchestrator paused indefinitely).
-- Reusable Unity 6000.3+ Android CI templates:
+- Locked scope doc: [docs/v0.4-scope.md](docs/v0.4-scope.md) (Android CI templates + `bootstrap --upgrade`; orchestrator paused indefinitely).
+- Reusable Unity 6000.3+ Android CI templates (PR 1):
   - `templates/.github/workflows/android-ci.yml` — Edit Mode + debug APK via `unityci/editor` Docker and `Unity.Licensing.Client` (`UNITY_EMAIL` / `UNITY_PASSWORD` only).
   - `templates/unity/Editor/AndroidCiBuild.cs` — headless Development ARM64/IL2CPP APK entry point (`#if UNITY_ANDROID` guards for `base-3` compile safety).
 - Adopter guide: [docs/ci-android-unity6.md](docs/ci-android-unity6.md); links from README, tooling, validation-strategy, roadmap.
 - Bootstrap installs the CI workflow + Editor build script when missing (default skip).
 - Lightweight template YAML parse check: `scripts/tests/run-android-ci-template-tests.sh`.
+- **`bootstrap --upgrade`** (PR 2): non-destructive consumer upgrades with `--dry-run` plan preview.
+  - Detects installed version from `docs/production-os-version.txt` (handles missing / legacy markers).
+  - Refreshes **framework-managed** files (Cursor safety/coding rules, `validate.sh`, feature/ADR templates).
+  - Preserves **project-owned** files (`AGENTS.md`, `unity-architecture.mdc`, game docs, customized Android CI) unless `--force`.
+  - Adds newly introduced templates (e.g. Android CI) only when missing.
+  - Updates the version stamp to `0.4.0`; idempotent when already current.
+- Upgrade regression coverage in `bootstrap/tests/run-tests.sh` (v0.2 / v0.3 fixtures, dry-run, preserve, add-missing, idempotent).
 
-### Notes
+### Changed
 
-- **`VERSION` stays on 0.3.x** until PR 2 (`bootstrap --upgrade`) cuts **0.4.0**.
+- Framework `VERSION` → **0.4.0**.
+- README / bootstrap help / roadmap / v0.4-scope document `--upgrade` and the 0.4.0 cut.
+
+### Compatibility
+
+- Backward compatible with v0.2 / v0.3 consumers.
+- Fresh install behavior unchanged (`--dry-run`, `--force`, skip-existing default).
+- `--upgrade` never overwrites project-owned paths without `--force`.
+- Bootstrap still does **not** install Unity packages or rewrite Cursor MCP configuration.
 - Headless Game Development Orchestrator remains deferred indefinitely.
 
 ## [0.3.1] — 2026-10-28
@@ -81,7 +96,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) ideas; v
 
 ### Deferred
 
-- Headless Game Development Orchestrator (consumes this contract later; paused indefinitely as of v0.4 scope lock — see [docs/v0.4-scope.md](docs/v0.4-scope.md)).
+- Headless Game Development Orchestrator (consumes this contract later).
 - Shared CI templates and release automation → **started in Unreleased / v0.4 PR 1**.
 - Automatic template three-way merge (`bootstrap --upgrade`) → **planned for v0.4 PR 2**.
 - Portfolio dashboard / issue-tracker integration.
