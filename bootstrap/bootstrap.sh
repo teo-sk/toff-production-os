@@ -331,6 +331,29 @@ safe_mkdir_parent() {
   assert_safe_destination "${dest}"
 }
 
+# Leaf write target must be absent or a singly-linked regular file.
+# Rejects directories (cp would nest / follow inner names), sockets, and hard links
+# whose shared inode could live outside the target.
+assert_safe_leaf_file() {
+  local dest="$1"
+  local nlink
+
+  assert_safe_destination "${dest}"
+
+  if [[ -L "${dest}" ]]; then
+    die "refusing to write through symlinked destination: ${dest}"
+  fi
+  if [[ -e "${dest}" ]]; then
+    if [[ ! -f "${dest}" ]]; then
+      die "refusing non-regular destination (not a plain file): ${dest}"
+    fi
+    nlink="$(python3 -c 'import os,sys; print(os.lstat(sys.argv[1]).st_nlink)' "${dest}")"
+    if [[ "${nlink}" -gt 1 ]]; then
+      die "refusing multiply-linked destination: ${dest} (nlink=${nlink}; overwrite would mutate shared inode)"
+    fi
+  fi
+}
+
 # --- Discovery (conservative) ------------------------------------------------
 
 GAME_NAME="TODO_GAME_NAME"
@@ -448,11 +471,18 @@ write_managed_file() {
   local dest="$2"
   local mode="${3:-copy}" # copy | agents | rendered
 
+  assert_safe_leaf_file "${dest}"
   safe_mkdir_parent "${dest}"
+  # Re-check immediately before write (TOCTOU / nested symlink / hard-link races).
+  assert_safe_leaf_file "${dest}"
   case "${mode}" in
     agents) render_agents "${dest}" ;;
     rendered) render_placeholders_to "${src}" "${dest}" ;;
-    *) cp "${src}" "${dest}" ;;
+    *) cp --remove-destination "${src}" "${dest}" 2>/dev/null || {
+         # Portable fallback: unlink then copy so we never open a shared inode.
+         rm -f "${dest}"
+         cp "${src}" "${dest}"
+       } ;;
   esac
   if [[ "${dest}" == *.sh ]]; then
     chmod +x "${dest}"
@@ -471,6 +501,7 @@ install_managed() {
   local mode="${4:-copy}"           # copy | agents | rendered
   local rel="${dest#"${TARGET_ABS}/"}"
 
+  # Symlink-component policy always; leaf regular-file / hard-link checks only when writing.
   assert_safe_destination "${dest}"
 
   if [[ -e "${dest}" || -L "${dest}" ]]; then
@@ -480,7 +511,7 @@ install_managed() {
 
     if [[ "${UPGRADE}" -eq 1 ]]; then
       if [[ "${ownership}" == "framework" ]]; then
-        assert_safe_destination "${dest}"
+        assert_safe_leaf_file "${dest}"
         record_overwrite "${dest}"
         action "upgrade update ${rel} (framework-managed)"
         if [[ "${DRY_RUN}" -eq 0 ]]; then
@@ -492,7 +523,7 @@ install_managed() {
       fi
       # project-owned on upgrade
       if [[ "${FORCE}" -eq 1 ]]; then
-        assert_safe_destination "${dest}"
+        assert_safe_leaf_file "${dest}"
         record_overwrite "${dest}"
         action "upgrade overwrite ${rel} (project-owned; --force)"
         if [[ "${DRY_RUN}" -eq 0 ]]; then
@@ -510,7 +541,7 @@ install_managed() {
 
     # Fresh install path
     if [[ "${FORCE}" -eq 1 ]]; then
-      assert_safe_destination "${dest}"
+      assert_safe_leaf_file "${dest}"
       record_overwrite "${dest}"
       action "overwrite ${dest}"
       if [[ "${DRY_RUN}" -eq 0 ]]; then
@@ -524,7 +555,7 @@ install_managed() {
     return 0
   fi
 
-  # Missing destination → install / add
+  # Missing destination → install / add (leaf checks run inside write_managed_file)
   if [[ "${UPGRADE}" -eq 1 ]]; then
     action "upgrade add ${rel} (${ownership})"
     if [[ "${DRY_RUN}" -eq 0 ]]; then
@@ -580,13 +611,18 @@ assert_safe_destination "${MARKER}"
 write_version_marker() {
   local boot_utc="$1"
   local upgraded_line="${2:-}"
+  assert_safe_leaf_file "${MARKER}"
+  # Replace via temp+rename so hard-linked outside victims are never truncated in place.
+  local tmp
+  tmp="${MARKER}.tmp.$$"
   {
     printf 'toff-production-os %s\n' "${OS_VERSION}"
     printf 'bootstrapped_utc %s\n' "${boot_utc}"
     if [[ -n "${upgraded_line}" ]]; then
       printf 'upgraded_utc %s\n' "${upgraded_line}"
     fi
-  } > "${MARKER}"
+  } > "${tmp}"
+  mv -f "${tmp}" "${MARKER}"
 }
 
 if [[ "${UPGRADE}" -eq 1 ]]; then
@@ -596,7 +632,7 @@ if [[ "${UPGRADE}" -eq 1 ]]; then
   fi
   marker_needs_write=1
   prior_boot=""
-  if [[ -f "${MARKER}" ]]; then
+  if [[ -f "${MARKER}" && ! -L "${MARKER}" ]]; then
     prior_boot="$(sed -n 's/^bootstrapped_utc[[:space:]]*//p' "${MARKER}" | head -n 1 | tr -d '\r')"
     current_stamp="$(detect_installed_version)"
     # Idempotent when already at target version: leave marker bytes unchanged.
@@ -607,6 +643,7 @@ if [[ "${UPGRADE}" -eq 1 ]]; then
     fi
   fi
   if [[ "${marker_needs_write}" -eq 1 ]]; then
+    assert_safe_leaf_file "${MARKER}"
     action "upgrade update ${MARKER_REL} (${INSTALLED_VERSION} -> ${OS_VERSION})"
     if [[ "${DRY_RUN}" -eq 0 ]]; then
       safe_mkdir_parent "${MARKER}"
@@ -627,7 +664,7 @@ else
     if [[ "${FORCE}" -ne 1 ]]; then
       record_skip "${MARKER} (exists)"
     else
-      assert_safe_destination "${MARKER}"
+      assert_safe_leaf_file "${MARKER}"
       action "overwrite ${MARKER}"
       if [[ "${DRY_RUN}" -eq 0 ]]; then
         safe_mkdir_parent "${MARKER}"

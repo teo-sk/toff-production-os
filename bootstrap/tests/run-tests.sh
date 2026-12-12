@@ -487,6 +487,48 @@ else
   fail "20_help_mentions_upgrade" "help missing --upgrade"
 fi
 
+# --- 21. Refuse hard-linked framework destination on --upgrade ---------------
+REPO21="${WORKDIR}/upgrade-hardlink"
+OUTSIDE21="${WORKDIR}/outside-hardlink"
+make_unity_repo "${REPO21}"
+mkdir -p "${REPO21}/.cursor/rules" "${REPO21}/scripts" "${REPO21}/docs" "${OUTSIDE21}"
+echo "OUTSIDE_VICTIM_CONTENT" > "${OUTSIDE21}/shared-rule.mdc"
+ln "${OUTSIDE21}/shared-rule.mdc" "${REPO21}/.cursor/rules/task-delivery.mdc"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-01-01T00:00:00Z\n' > "${REPO21}/docs/production-os-version.txt"
+assert_exit_nonzero "21_upgrade_hardlink_rejected" "${BOOTSTRAP}" --upgrade "${REPO21}"
+if grep -q 'OUTSIDE_VICTIM_CONTENT' "${OUTSIDE21}/shared-rule.mdc"; then
+  pass "21_hardlink_outside_untouched"
+else
+  fail "21_hardlink_outside_untouched" "hard-linked outside file was mutated"
+fi
+if stderr_contains "21_upgrade_hardlink_rejected" "multiply-linked"; then
+  pass "21_hardlink_error_message"
+else
+  fail "21_hardlink_error_message" "missing multiply-linked refusal"
+fi
+
+# --- 22. Refuse directory-shaped destination (nested cp follow) --------------
+REPO22="${WORKDIR}/upgrade-dir-dest"
+OUTSIDE22="${WORKDIR}/outside-dir-dest"
+make_unity_repo "${REPO22}"
+mkdir -p "${REPO22}/scripts" "${REPO22}/docs" "${OUTSIDE22}"
+# scripts/validate.sh is a DIRECTORY containing a symlink named after the source basename.
+mkdir -p "${REPO22}/scripts/validate.sh"
+echo "OUTSIDE_VALIDATE" > "${OUTSIDE22}/validate.sh"
+ln -s "${OUTSIDE22}/validate.sh" "${REPO22}/scripts/validate.sh/validate.sh"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-01-01T00:00:00Z\n' > "${REPO22}/docs/production-os-version.txt"
+assert_exit_nonzero "22_upgrade_dir_dest_rejected" "${BOOTSTRAP}" --upgrade "${REPO22}"
+if grep -q 'OUTSIDE_VALIDATE' "${OUTSIDE22}/validate.sh"; then
+  pass "22_dir_dest_outside_untouched"
+else
+  fail "22_dir_dest_outside_untouched" "outside file mutated via nested directory destination"
+fi
+if stderr_contains "22_upgrade_dir_dest_rejected" "non-regular destination"; then
+  pass "22_dir_dest_error_message"
+else
+  fail "22_dir_dest_error_message" "missing non-regular refusal"
+fi
+
 echo ""
 echo "======== summary ========"
 echo "passed: ${PASS}"
