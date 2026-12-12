@@ -475,6 +475,10 @@ install_file "${TEMPLATES}/docs/tooling-completion-report.template.md" "${TARGET
 install_file "${TEMPLATES}/scripts/validate.sh" "${TARGET_ABS}/scripts/validate.sh"
 install_file "${TEMPLATES}/scripts/validate.config.sh.example" "${TARGET_ABS}/scripts/validate.config.sh.example"
 
+# Optional Unity 6000.3+ Android CI (GitHub Actions) — skip if already present
+install_file "${TEMPLATES}/.github/workflows/android-ci.yml" "${TARGET_ABS}/.github/workflows/android-ci.yml"
+install_file "${TEMPLATES}/unity/Editor/AndroidCiBuild.cs" "${TARGET_ABS}/Assets/Editor/AndroidCiBuild.cs"
+
 # Marker file recording OS version (do not overwrite without force)
 MARKER="${TARGET_ABS}/docs/production-os-version.txt"
 assert_safe_destination "${MARKER}"
@@ -539,6 +543,8 @@ echo "Next steps:"
 echo "  1. Confirm NEEDS_CONFIRMATION / TODO placeholders in AGENTS.md and docs."
 echo "  2. Customize .cursor/rules/unity-architecture.mdc for this game."
 echo "  3. Review scripts/validate.sh; add validate.config.sh if filters needed."
-echo "  4. Optional: run Production OS scripts/unity-capability-detect.sh against this project (read-only)."
-echo "  5. Do not commit until a human reviews the diff."
+echo "  4. Optional Android CI: customize .github/workflows/android-ci.yml + Assets/Editor/AndroidCiBuild.cs;"
+echo "     set GitHub secrets UNITY_EMAIL and UNITY_PASSWORD (see docs/ci-android-unity6.md in Production OS)."
+echo "  5. Optional: run Production OS scripts/unity-capability-detect.sh against this project (read-only)."
+echo "  6. Do not commit until a human reviews the diff."
 echo "================================================"

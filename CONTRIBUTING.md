@@ -36,6 +36,9 @@ find bootstrap scripts templates -name '*.sh' -print0 | xargs -0 bash -n
 
 # Public hygiene (forbidden internal portfolio strings in active docs/templates)
 ./scripts/tests/run-public-hygiene-tests.sh
+
+# Android CI template smoke (YAML parse + placeholder / guard checks)
+./scripts/tests/run-android-ci-template-tests.sh
 ```
 
 Also:

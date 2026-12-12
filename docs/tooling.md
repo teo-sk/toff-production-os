@@ -11,7 +11,7 @@
 | Unity CLI MCP (optional) | MCP transport via `unity mcp` when configured |
 | Legacy Unity AI Assistant MCP (optional) | Compatibility Editor assist |
 | Git | Durable history; PR as review unit |
-| CI (optional) | Headless validate/build |
+| CI (optional) | Headless validate/build — Unity 6000.3+ Android templates: [ci-android-unity6.md](ci-android-unity6.md) |
 | Issue tracker (optional) | Queue — does not replace repo docs |
 
 **Authoritative Unity automation contract:** [unity-tooling.md](unity-tooling.md).
@@ -71,6 +71,16 @@ Do not assume a single MCP package or CLI schema across machines or versions. Di
 ## Validation tooling
 
 See [validation-strategy.md](validation-strategy.md) and `templates/scripts/validate.sh`.
+
+## Optional GitHub Actions (Unity 6000.3+ Android)
+
+Reusable templates under `templates/.github/workflows/android-ci.yml` and `templates/unity/Editor/AndroidCiBuild.cs`:
+
+- Secrets: `UNITY_EMAIL`, `UNITY_PASSWORD` only (no `.ulf` / `UNITY_LICENSE` on this path).
+- In-container activation via `Unity.Licensing.Client` (`--activate-all --include-personal`).
+- Edit Mode UTF on `base-3`, then Development ARM64/IL2CPP APK on `android-3`.
+
+Adoption and disk-space notes: [ci-android-unity6.md](ci-android-unity6.md). Scope lock: [v0.4-scope.md](v0.4-scope.md).
 
 ## Git safety (agents)
 

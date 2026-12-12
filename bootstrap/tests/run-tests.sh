@@ -106,6 +106,11 @@ if [[ -f "${REPO1}/AGENTS.md" && -f "${REPO1}/docs/production-os-version.txt" &&
 else
   fail "01_valid_standalone_files" "expected installed marker files missing"
 fi
+if [[ -f "${REPO1}/.github/workflows/android-ci.yml" && -f "${REPO1}/Assets/Editor/AndroidCiBuild.cs" ]]; then
+  pass "01_valid_standalone_android_ci_templates"
+else
+  fail "01_valid_standalone_android_ci_templates" "expected Android CI workflow + Editor build script"
+fi
 
 # --- 2. Nested directory inside another Git repository -----------------------
 NEST_ROOT="${WORKDIR}/parent-repo"

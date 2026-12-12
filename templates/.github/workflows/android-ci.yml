@@ -1,0 +1,558 @@
+# TOFF Production OS — Unity 6000.3+ Android CI (GitHub Actions template)
+#
+# Adopter setup:
+#   1. Install via bootstrap (or copy this file) into your Unity game repo.
+#   2. Set repository secrets: UNITY_EMAIL, UNITY_PASSWORD (Unity ID).
+#   3. Customize env below: APK_NAME, EXECUTE_METHOD, optional UNITY_VERSION override.
+#   4. Ensure Assets/Editor/AndroidCiBuild.cs matches EXECUTE_METHOD.
+#
+# Licensing (Unity 6000.3+ / Hub 4.x Personal):
+#   Legacy .ulf / UNITY_LICENSE + GameCI -manualLicenseFile often fails with
+#   "Code 400: TimeStamp validation failed". This workflow activates inside the
+#   container via Unity.Licensing.Client --activate-all --include-personal.
+#
+# Docs: see Production OS docs/ci-android-unity6.md
+#
+# Defaults (replace for your game — keep game-agnostic until customized):
+#   - MyGame.Editor.AndroidCiBuild.BuildDebugApk
+#   - mygame-debug.apk
+
+name: Android CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Leave empty to read m_EditorVersion from ProjectSettings/ProjectVersion.txt
+  UNITY_VERSION: ""
+  # Must match the static entry point in your Editor build script.
+  EXECUTE_METHOD: MyGame.Editor.AndroidCiBuild.BuildDebugApk
+  APK_NAME: mygame-debug.apk
+  APK_OUTPUT_DIR: Builds/Android
+  # Free-space gate before pulling the large android-3 image (GiB).
+  ANDROID_MIN_FREE_GIB: "18"
+
+jobs:
+  editmode-tests:
+    name: Edit Mode tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve UNITY_VERSION
+        id: unity_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${UNITY_VERSION}" ]]; then
+            VER="${UNITY_VERSION}"
+            echo "Using env UNITY_VERSION=${VER}"
+          else
+            PV="ProjectSettings/ProjectVersion.txt"
+            [[ -f "${PV}" ]] || { echo "::error::Missing ${PV} and UNITY_VERSION env is empty"; exit 1; }
+            VER="$(sed -n 's/^m_EditorVersion:[[:space:]]*//p' "${PV}" | head -n1 | tr -d '\r')"
+            [[ -n "${VER}" ]] || { echo "::error::Could not parse m_EditorVersion from ${PV}"; exit 1; }
+            echo "Parsed UNITY_VERSION=${VER} from ${PV}"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "UNITY_VERSION=${VER}" >> "${GITHUB_ENV}"
+
+      - name: Pre-check Unity secrets
+        shell: bash
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [[ -z "${UNITY_EMAIL:-}" ]]; then
+            echo "::error::Missing secret UNITY_EMAIL"
+            missing=1
+          fi
+          if [[ -z "${UNITY_PASSWORD:-}" ]]; then
+            echo "::error::Missing secret UNITY_PASSWORD"
+            missing=1
+          fi
+          if [[ "${missing}" -ne 0 ]]; then
+            echo "Set repository secrets UNITY_EMAIL and UNITY_PASSWORD (Unity ID)."
+            echo "Do not use UNITY_LICENSE / .ulf for Unity 6000.3+ Personal on this template."
+            exit 1
+          fi
+          echo "UNITY_EMAIL and UNITY_PASSWORD secrets are present."
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Cache Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-editmode-${{ runner.os }}-${{ steps.unity_version.outputs.version }}-${{ hashFiles('Packages/packages-lock.json', 'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: |
+            Library-editmode-${{ runner.os }}-${{ steps.unity_version.outputs.version }}-
+            Library-editmode-${{ runner.os }}-
+
+      - name: Record host ownership for chown trap
+        shell: bash
+        run: |
+          echo "HOST_UID=$(id -u)" >> "${GITHUB_ENV}"
+          echo "HOST_GID=$(id -g)" >> "${GITHUB_ENV}"
+
+      - name: Pull Unity base editor image
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-${UNITY_VERSION}-base-3"
+          echo "Pulling ${IMAGE}"
+          docker pull "${IMAGE}"
+
+      - name: Run Edit Mode tests (Licensing.Client + UTF)
+        shell: bash
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-${UNITY_VERSION}-base-3"
+          RESULTS_DIR="${GITHUB_WORKSPACE}/artifacts/editmode"
+          mkdir -p "${RESULTS_DIR}"
+
+          cleanup_ownership() {
+            docker run --rm \
+              -v "${GITHUB_WORKSPACE}:/project" \
+              -e HOST_UID="${HOST_UID}" \
+              -e HOST_GID="${HOST_GID}" \
+              "${IMAGE}" \
+              bash -lc 'chown -R "${HOST_UID}:${HOST_GID}" /project/Library /project/artifacts 2>/dev/null || true'
+          }
+          trap cleanup_ownership EXIT
+
+          redact() {
+            # Never print secrets; scrub email/password tokens from a log file.
+            python3 - "$@" <<'PY'
+          import os, sys
+          path = sys.argv[1]
+          email = os.environ.get("UNITY_EMAIL", "")
+          password = os.environ.get("UNITY_PASSWORD", "")
+          try:
+              text = open(path, "r", errors="replace").read()
+          except FileNotFoundError:
+              sys.exit(0)
+          if email:
+              text = text.replace(email, "***EMAIL***")
+          if password:
+              text = text.replace(password, "***PASSWORD***")
+          sys.stdout.write(text)
+          PY
+          }
+
+          run_editmode() {
+            local attempt="$1"
+            echo "Edit Mode attempt ${attempt}..."
+            local log="/tmp/editmode-docker-${attempt}.log"
+            set +e
+            docker run --rm \
+              -e UNITY_EMAIL \
+              -e UNITY_PASSWORD \
+              -v "${GITHUB_WORKSPACE}:/project" \
+              -w /project \
+              "${IMAGE}" \
+              bash -lc '
+                set -euo pipefail
+                CLIENT="/opt/unity/Editor/Data/Resources/Licensing/Client/Unity.Licensing.Client"
+                if [[ ! -x "${CLIENT}" ]]; then
+                  echo "Unity.Licensing.Client not found at ${CLIENT}" >&2
+                  exit 1
+                fi
+                "${CLIENT}" --activate-all --include-personal \
+                  --username "${UNITY_EMAIL}" \
+                  --password "${UNITY_PASSWORD}"
+                mkdir -p /project/artifacts/editmode
+                /opt/unity/Editor/Unity \
+                  -batchmode -nographics -quit \
+                  -projectPath /project \
+                  -runTests -testPlatform editmode \
+                  -testResults /project/artifacts/editmode/results.xml \
+                  -logFile /project/artifacts/editmode/unity-editmode.log
+              ' >"${log}" 2>&1
+            local rc=$?
+            set -e
+            redact "${log}" || true
+            return "${rc}"
+          }
+
+          ok=0
+          for i in 1 2 3; do
+            if run_editmode "${i}"; then
+              ok=1
+              break
+            fi
+            echo "Edit Mode attempt ${i} failed; retrying..."
+            sleep $((i * 5))
+          done
+
+          cleanup_ownership
+          trap - EXIT
+
+          RESULTS_XML="${RESULTS_DIR}/results.xml"
+          if [[ ! -f "${RESULTS_XML}" ]]; then
+            echo "::error::Missing Edit Mode results XML at ${RESULTS_XML}"
+            exit 1
+          fi
+
+          # Structural gate aligned with templates/scripts/validate.sh NUnit parsing.
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          path = "artifacts/editmode/results.xml"
+          try:
+              root = ET.parse(path).getroot()
+          except Exception as e:
+              print(f"::error::Failed to parse {path}: {e}")
+              sys.exit(1)
+
+          def find_summary(node):
+              tag = node.tag.split("}")[-1].lower()
+              if tag in ("test-run", "test-results", "testrun"):
+                  return node
+              for child in node.iter():
+                  ctag = child.tag.split("}")[-1].lower()
+                  if ctag in ("test-run", "test-results", "testrun"):
+                      return child
+              return None
+
+          node = find_summary(root)
+          if node is None:
+              print(f"::error::No test-run summary in {path} (root={root.tag})")
+              sys.exit(1)
+
+          def attr_int(name):
+              if name not in node.attrib:
+                  print(f"::error::MISSING_ATTR: {name}")
+                  sys.exit(1)
+              try:
+                  return int(node.attrib[name])
+              except ValueError:
+                  print(f"::error::BAD_ATTR: {name}={node.attrib[name]!r}")
+                  sys.exit(1)
+
+          total = attr_int("total")
+          passed = attr_int("passed")
+          failed = attr_int("failed")
+          skipped = attr_int("skipped")
+          inconclusive = attr_int("inconclusive") if "inconclusive" in node.attrib else 0
+          result = node.attrib.get("result")
+          if not result:
+              print("::error::MISSING_ATTR: result")
+              sys.exit(1)
+
+          sum_parts = passed + failed + skipped + inconclusive
+          if sum_parts != total:
+              print(
+                  f"::error::COUNT_MISMATCH: passed+failed+skipped+inconclusive={sum_parts} total={total}"
+              )
+              sys.exit(1)
+
+          testcasecount = node.attrib.get("testcasecount")
+          if testcasecount is not None:
+              try:
+                  tc = int(testcasecount)
+              except ValueError:
+                  print(f"::error::BAD_ATTR: testcasecount={testcasecount!r}")
+                  sys.exit(1)
+              if tc != total:
+                  print(f"::error::TESTCASECOUNT_MISMATCH: testcasecount={tc} total={total}")
+                  sys.exit(1)
+
+          print(
+              f"Edit Mode summary: result={result} total={total} passed={passed} "
+              f"failed={failed} skipped={skipped} inconclusive={inconclusive}"
+          )
+
+          if total < 1 or passed < 1:
+              print("::error::INSUFFICIENT: need at least one executed passed test")
+              sys.exit(1)
+          if failed != 0:
+              print(f"::error::FAILURES: failed={failed}")
+              sys.exit(1)
+          if inconclusive != 0:
+              print(f"::error::INCONCLUSIVE: inconclusive={inconclusive}")
+              sys.exit(1)
+          if result != "Passed":
+              print(f"::error::BAD_RESULT: {result}")
+              sys.exit(1)
+          PY
+
+          if [[ "${ok}" -ne 1 ]]; then
+            echo "::error::Edit Mode tests failed after retries"
+            exit 1
+          fi
+
+      - name: Upload Edit Mode results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editmode-test-results
+          path: artifacts/editmode/
+          if-no-files-found: warn
+          retention-days: 14
+
+  android-debug-apk:
+    name: Android debug APK
+    needs: editmode-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve UNITY_VERSION
+        id: unity_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${UNITY_VERSION}" ]]; then
+            VER="${UNITY_VERSION}"
+          else
+            PV="ProjectSettings/ProjectVersion.txt"
+            [[ -f "${PV}" ]] || { echo "::error::Missing ${PV}"; exit 1; }
+            VER="$(sed -n 's/^m_EditorVersion:[[:space:]]*//p' "${PV}" | head -n1 | tr -d '\r')"
+            [[ -n "${VER}" ]] || { echo "::error::Could not parse m_EditorVersion"; exit 1; }
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "UNITY_VERSION=${VER}" >> "${GITHUB_ENV}"
+          echo "UNITY_VERSION=${VER}"
+
+      - name: Pre-check Unity secrets
+        shell: bash
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "${UNITY_EMAIL:-}" ]] || { echo "::error::Missing secret UNITY_EMAIL"; exit 1; }
+          [[ -n "${UNITY_PASSWORD:-}" ]] || { echo "::error::Missing secret UNITY_PASSWORD"; exit 1; }
+          echo "Secrets present."
+
+      - name: Aggressive disk cleanup before android image
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Disk before cleanup:"
+          df -h /
+
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache || true
+          sudo docker system prune -af || true
+          sudo docker builder prune -af || true
+          sudo apt-get clean || true
+          sudo rm -rf /var/lib/apt/lists/* || true
+
+          echo "Disk after cleanup:"
+          df -h /
+
+      - name: Free disk space (tool-cache / large-packages / docker-images)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          large-packages: true
+          docker-images: false
+          swap-storage: true
+
+      - name: Free-space gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail_kb="$(df -Pk / | awk 'NR==2{print $4}')"
+          avail_gib="$(python3 -c "print(f'{int(\"${avail_kb}\")/1024/1024:.2f}')")"
+          echo "Available: ${avail_gib} GiB (gate=${ANDROID_MIN_FREE_GIB} GiB)"
+          python3 - <<PY
+          import sys
+          avail = float("${avail_gib}")
+          need = float("${ANDROID_MIN_FREE_GIB}")
+          if avail < need:
+              print(f"::error::Insufficient free disk: {avail:.2f} GiB < {need} GiB required before android-3 pull")
+              sys.exit(1)
+          print(f"Free-space gate OK ({avail:.2f} GiB >= {need} GiB)")
+          PY
+
+      - name: Cache Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-android-${{ runner.os }}-${{ steps.unity_version.outputs.version }}-${{ hashFiles('Packages/packages-lock.json', 'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: |
+            Library-android-${{ runner.os }}-${{ steps.unity_version.outputs.version }}-
+            Library-editmode-${{ runner.os }}-${{ steps.unity_version.outputs.version }}-
+            Library-android-${{ runner.os }}-
+
+      - name: Record host ownership for chown trap
+        shell: bash
+        run: |
+          echo "HOST_UID=$(id -u)" >> "${GITHUB_ENV}"
+          echo "HOST_GID=$(id -g)" >> "${GITHUB_ENV}"
+
+      - name: Pull Unity Android editor image
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-${UNITY_VERSION}-android-3"
+          echo "Pulling ${IMAGE}"
+          docker pull "${IMAGE}"
+          df -h /
+
+      - name: Build Android debug APK
+        shell: bash
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-${UNITY_VERSION}-android-3"
+          OUT_DIR="${GITHUB_WORKSPACE}/${APK_OUTPUT_DIR}"
+          mkdir -p "${OUT_DIR}" artifacts/android
+
+          cleanup_ownership() {
+            docker run --rm \
+              -v "${GITHUB_WORKSPACE}:/project" \
+              -e HOST_UID="${HOST_UID}" \
+              -e HOST_GID="${HOST_GID}" \
+              "${IMAGE}" \
+              bash -lc 'chown -R "${HOST_UID}:${HOST_GID}" /project/Library /project/Builds /project/artifacts 2>/dev/null || true'
+          }
+
+          watchdog_pid=""
+          (
+            while true; do
+              df -h / | awk 'NR==1 || NR==2'
+              avail_kb="$(df -Pk / | awk 'NR==2{print $4}')"
+              if [[ "${avail_kb}" -lt 1048576 ]]; then
+                echo "::warning::Disk critically low (<1 GiB free)"
+              fi
+              sleep 60
+            done
+          ) &
+          watchdog_pid=$!
+
+          stop_watchdog() {
+            if [[ -n "${watchdog_pid}" ]]; then
+              kill "${watchdog_pid}" 2>/dev/null || true
+              wait "${watchdog_pid}" 2>/dev/null || true
+            fi
+          }
+          trap 'stop_watchdog; cleanup_ownership' EXIT
+
+          redact() {
+            python3 - "$@" <<'PY'
+          import os, sys
+          path = sys.argv[1]
+          email = os.environ.get("UNITY_EMAIL", "")
+          password = os.environ.get("UNITY_PASSWORD", "")
+          try:
+              text = open(path, "r", errors="replace").read()
+          except FileNotFoundError:
+              sys.exit(0)
+          if email:
+              text = text.replace(email, "***EMAIL***")
+          if password:
+              text = text.replace(password, "***PASSWORD***")
+          sys.stdout.write(text)
+          PY
+          }
+
+          run_android_build() {
+            local attempt="$1"
+            echo "Android build attempt ${attempt} via -executeMethod ${EXECUTE_METHOD}"
+            local log="/tmp/android-docker-${attempt}.log"
+            set +e
+            docker run --rm \
+              -e UNITY_EMAIL \
+              -e UNITY_PASSWORD \
+              -e EXECUTE_METHOD \
+              -e APK_NAME \
+              -e APK_OUTPUT_DIR \
+              -e ANDROID_CI_APK_PATH="/project/${APK_OUTPUT_DIR}/${APK_NAME}" \
+              -v "${GITHUB_WORKSPACE}:/project" \
+              -w /project \
+              "${IMAGE}" \
+              bash -lc '
+                set -euo pipefail
+                CLIENT="/opt/unity/Editor/Data/Resources/Licensing/Client/Unity.Licensing.Client"
+                "${CLIENT}" --activate-all --include-personal \
+                  --username "${UNITY_EMAIL}" \
+                  --password "${UNITY_PASSWORD}"
+                mkdir -p "/project/${APK_OUTPUT_DIR}" /project/artifacts/android
+                # -buildTarget Android defines UNITY_ANDROID so AndroidCiBuild.cs
+                # compiles the real APK path (Android-module APIs stay #if-guarded for base-3).
+                /opt/unity/Editor/Unity \
+                  -batchmode -nographics -quit \
+                  -projectPath /project \
+                  -buildTarget Android \
+                  -executeMethod "${EXECUTE_METHOD}" \
+                  -logFile /project/artifacts/android/unity-android-build.log
+              ' >"${log}" 2>&1
+            local rc=$?
+            set -e
+            redact "${log}" || true
+            return "${rc}"
+          }
+
+          ok=0
+          for i in 1 2 3; do
+            if run_android_build "${i}"; then
+              ok=1
+              break
+            fi
+            echo "Android build attempt ${i} failed; retrying..."
+            sleep $((i * 5))
+          done
+
+          stop_watchdog
+          cleanup_ownership
+          trap - EXIT
+
+          APK_PATH="${OUT_DIR}/${APK_NAME}"
+          if [[ ! -f "${APK_PATH}" ]]; then
+            echo "::error::APK missing at ${APK_PATH}"
+            exit 1
+          fi
+          size="$(wc -c < "${APK_PATH}" | tr -d ' ')"
+          if [[ "${size}" -le 0 ]]; then
+            echo "::error::APK is empty at ${APK_PATH}"
+            exit 1
+          fi
+          echo "APK OK: ${APK_PATH} (${size} bytes)"
+
+          if [[ "${ok}" -ne 1 ]]; then
+            echo "::error::Android build failed after retries"
+            exit 1
+          fi
+
+      - name: Upload Android build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-logs
+          path: artifacts/android/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: ${{ env.APK_OUTPUT_DIR }}/${{ env.APK_NAME }}
+          if-no-files-found: error
+          retention-days: 14
