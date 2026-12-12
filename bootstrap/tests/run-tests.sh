@@ -293,6 +293,242 @@ else
   fail "13_prefix_collision_both_ok" "prefix-adjacent repos failed install"
 fi
 
+# --- 14. --upgrade from simulated v0.2.0 fixture -----------------------------
+REPO14="${WORKDIR}/upgrade-v020"
+make_unity_repo "${REPO14}"
+# Simulate a lean v0.2 install: some framework files + game docs + old stamp; no Android CI.
+mkdir -p "${REPO14}/.cursor/rules" "${REPO14}/docs/features" "${REPO14}/docs/decisions" "${REPO14}/scripts"
+echo "CUSTOM_STATUS_V020" > "${REPO14}/docs/00-status.md"
+echo "CUSTOM_AGENTS_V020" > "${REPO14}/AGENTS.md"
+echo "OLD_TASK_DELIVERY" > "${REPO14}/.cursor/rules/task-delivery.mdc"
+echo "CUSTOM_ARCH" > "${REPO14}/.cursor/rules/unity-architecture.mdc"
+echo "OLD_VALIDATE" > "${REPO14}/scripts/validate.sh"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-01-01T00:00:00Z\n' > "${REPO14}/docs/production-os-version.txt"
+chmod +x "${REPO14}/scripts/validate.sh"
+assert_exit_zero "14_upgrade_v020" "${BOOTSTRAP}" --upgrade "${REPO14}"
+if grep -q 'CUSTOM_STATUS_V020' "${REPO14}/docs/00-status.md" \
+  && grep -q 'CUSTOM_AGENTS_V020' "${REPO14}/AGENTS.md" \
+  && grep -q 'CUSTOM_ARCH' "${REPO14}/.cursor/rules/unity-architecture.mdc"; then
+  pass "14_upgrade_v020_project_owned_preserved"
+else
+  fail "14_upgrade_v020_project_owned_preserved" "project-owned files were overwritten"
+fi
+if ! grep -q 'OLD_TASK_DELIVERY' "${REPO14}/.cursor/rules/task-delivery.mdc" \
+  && ! grep -q 'OLD_VALIDATE' "${REPO14}/scripts/validate.sh"; then
+  pass "14_upgrade_v020_framework_refreshed"
+else
+  fail "14_upgrade_v020_framework_refreshed" "framework-managed files not refreshed"
+fi
+if [[ -f "${REPO14}/.github/workflows/android-ci.yml" && -f "${REPO14}/Assets/Editor/AndroidCiBuild.cs" ]]; then
+  pass "14_upgrade_v020_android_ci_added"
+else
+  fail "14_upgrade_v020_android_ci_added" "missing v0.4 Android CI templates after upgrade"
+fi
+if grep -q 'toff-production-os 0.4.0' "${REPO14}/docs/production-os-version.txt"; then
+  pass "14_upgrade_v020_version_stamp"
+else
+  fail "14_upgrade_v020_version_stamp" "version stamp not updated to 0.4.0"
+fi
+if grep -q 'Upgrade summary: 0.2.0 ->' "${WORKDIR}/stdout.14_upgrade_v020.txt"; then
+  pass "14_upgrade_v020_summary"
+else
+  fail "14_upgrade_v020_summary" "missing upgrade summary line"
+fi
+
+# --- 15. --upgrade from simulated v0.3.x fixture -----------------------------
+REPO15="${WORKDIR}/upgrade-v031"
+make_unity_repo "${REPO15}"
+# Fresh bootstrap then rewind stamp + strip Android CI to simulate pre-0.4 consumer.
+assert_exit_zero "15_seed_v031" "${BOOTSTRAP}" "${REPO15}"
+rm -f "${REPO15}/.github/workflows/android-ci.yml" "${REPO15}/Assets/Editor/AndroidCiBuild.cs"
+printf 'toff-production-os 0.3.1\nbootstrapped_utc 2026-10-28T00:00:00Z\n' > "${REPO15}/docs/production-os-version.txt"
+echo "CUSTOM_STATUS_V031" > "${REPO15}/docs/00-status.md"
+echo "CUSTOM_CI_PLACEHOLDER" > "${REPO15}/.github/workflows/README.keep"
+# Customize a framework file to prove upgrade refreshes it
+echo "STALE_SAFETY_RULE" > "${REPO15}/.cursor/rules/unity-mcp-safety.mdc"
+assert_exit_zero "15_upgrade_v031" "${BOOTSTRAP}" --upgrade "${REPO15}"
+if grep -q 'CUSTOM_STATUS_V031' "${REPO15}/docs/00-status.md"; then
+  pass "15_upgrade_v031_status_preserved"
+else
+  fail "15_upgrade_v031_status_preserved" "00-status.md overwritten"
+fi
+if ! grep -q 'STALE_SAFETY_RULE' "${REPO15}/.cursor/rules/unity-mcp-safety.mdc"; then
+  pass "15_upgrade_v031_framework_refreshed"
+else
+  fail "15_upgrade_v031_framework_refreshed" "unity-mcp-safety.mdc not refreshed"
+fi
+if [[ -f "${REPO15}/.github/workflows/android-ci.yml" && -f "${REPO15}/Assets/Editor/AndroidCiBuild.cs" ]]; then
+  pass "15_upgrade_v031_android_ci_added"
+else
+  fail "15_upgrade_v031_android_ci_added" "Android CI templates not added"
+fi
+if grep -q 'toff-production-os 0.4.0' "${REPO15}/docs/production-os-version.txt" \
+  && grep -q 'bootstrapped_utc 2026-10-28T00:00:00Z' "${REPO15}/docs/production-os-version.txt"; then
+  pass "15_upgrade_v031_version_preserves_boot_utc"
+else
+  fail "15_upgrade_v031_version_preserves_boot_utc" "stamp missing 0.4.0 or lost bootstrapped_utc"
+fi
+
+# --- 16. --upgrade --dry-run: zero mutations + plan --------------------------
+REPO16="${WORKDIR}/upgrade-dry-run"
+make_unity_repo "${REPO16}"
+mkdir -p "${REPO16}/docs" "${REPO16}/.cursor/rules" "${REPO16}/scripts"
+echo "KEEP_STATUS" > "${REPO16}/docs/00-status.md"
+echo "KEEP_AGENTS" > "${REPO16}/AGENTS.md"
+echo "STALE_RULE" > "${REPO16}/.cursor/rules/task-delivery.mdc"
+echo "STALE_VALIDATE" > "${REPO16}/scripts/validate.sh"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-02-02T00:00:00Z\n' > "${REPO16}/docs/production-os-version.txt"
+BEFORE16="$(find "${REPO16}" -type f ! -path '*/.git/*' -print0 | sort -z | xargs -0 cksum | cksum)"
+assert_exit_zero "16_upgrade_dry_run" "${BOOTSTRAP}" --upgrade --dry-run "${REPO16}"
+AFTER16="$(find "${REPO16}" -type f ! -path '*/.git/*' -print0 | sort -z | xargs -0 cksum | cksum)"
+if [[ "${BEFORE16}" == "${AFTER16}" ]]; then
+  pass "16_upgrade_dry_run_no_writes"
+else
+  fail "16_upgrade_dry_run_no_writes" "dry-run mutated fixture"
+fi
+if grep -q 'DRY-RUN:' "${WORKDIR}/stdout.16_upgrade_dry_run.txt" \
+  && grep -q 'detected:    0.2.0' "${WORKDIR}/stdout.16_upgrade_dry_run.txt" \
+  && grep -q 'Would update / updated' "${WORKDIR}/stdout.16_upgrade_dry_run.txt" \
+  && grep -q 'Would add / added' "${WORKDIR}/stdout.16_upgrade_dry_run.txt" \
+  && grep -q 'Preserved / skipped' "${WORKDIR}/stdout.16_upgrade_dry_run.txt" \
+  && grep -q 'Upgrade summary: 0.2.0 ->' "${WORKDIR}/stdout.16_upgrade_dry_run.txt"; then
+  pass "16_upgrade_dry_run_plan"
+else
+  fail "16_upgrade_dry_run_plan" "dry-run plan sections missing"
+fi
+if grep -q 'KEEP_STATUS' "${REPO16}/docs/00-status.md" && grep -q 'STALE_RULE' "${REPO16}/.cursor/rules/task-delivery.mdc"; then
+  pass "16_upgrade_dry_run_content_untouched"
+else
+  fail "16_upgrade_dry_run_content_untouched" "unexpected content change"
+fi
+
+# --- 17. Customized Android CI preserved; missing paths added ----------------
+REPO17="${WORKDIR}/upgrade-custom-ci"
+make_unity_repo "${REPO17}"
+assert_exit_zero "17_seed" "${BOOTSTRAP}" "${REPO17}"
+echo "CUSTOM_ANDROID_CI" > "${REPO17}/.github/workflows/android-ci.yml"
+echo "CUSTOM_ANDROID_CS" > "${REPO17}/Assets/Editor/AndroidCiBuild.cs"
+echo "CUSTOM_STATUS" > "${REPO17}/docs/00-status.md"
+printf 'toff-production-os 0.3.0\nbootstrapped_utc 2026-03-03T00:00:00Z\n' > "${REPO17}/docs/production-os-version.txt"
+assert_exit_zero "17_upgrade_preserve_ci" "${BOOTSTRAP}" --upgrade "${REPO17}"
+if grep -q 'CUSTOM_ANDROID_CI' "${REPO17}/.github/workflows/android-ci.yml" \
+  && grep -q 'CUSTOM_ANDROID_CS' "${REPO17}/Assets/Editor/AndroidCiBuild.cs" \
+  && grep -q 'CUSTOM_STATUS' "${REPO17}/docs/00-status.md"; then
+  pass "17_custom_ci_and_status_preserved"
+else
+  fail "17_custom_ci_and_status_preserved" "customized CI/status overwritten without --force"
+fi
+# Remove CI files and ensure upgrade re-adds them
+rm -f "${REPO17}/.github/workflows/android-ci.yml" "${REPO17}/Assets/Editor/AndroidCiBuild.cs"
+assert_exit_zero "17_upgrade_add_missing_ci" "${BOOTSTRAP}" --upgrade "${REPO17}"
+if [[ -f "${REPO17}/.github/workflows/android-ci.yml" && -f "${REPO17}/Assets/Editor/AndroidCiBuild.cs" ]] \
+  && ! grep -q 'CUSTOM_ANDROID_CI' "${REPO17}/.github/workflows/android-ci.yml"; then
+  pass "17_missing_ci_added"
+else
+  fail "17_missing_ci_added" "missing Android CI templates not restored"
+fi
+
+# --- 18. Upgrade idempotent on already-0.4.0 project -------------------------
+REPO18="${WORKDIR}/upgrade-idempotent"
+make_unity_repo "${REPO18}"
+assert_exit_zero "18_seed" "${BOOTSTRAP}" "${REPO18}"
+# Ensure stamp is current OS version (fresh install already writes it)
+assert_exit_zero "18_upgrade_first" "${BOOTSTRAP}" --upgrade "${REPO18}"
+CKSUM18A="$(find "${REPO18}" -type f ! -path '*/.git/*' -print0 | sort -z | xargs -0 cksum | cksum)"
+assert_exit_zero "18_upgrade_second" "${BOOTSTRAP}" --upgrade "${REPO18}"
+CKSUM18B="$(find "${REPO18}" -type f ! -path '*/.git/*' -print0 | sort -z | xargs -0 cksum | cksum)"
+if [[ "${CKSUM18A}" == "${CKSUM18B}" ]]; then
+  pass "18_upgrade_idempotent"
+else
+  fail "18_upgrade_idempotent" "second --upgrade mutated an already-current project"
+fi
+if grep -q 'toff-production-os 0.4.0' "${REPO18}/docs/production-os-version.txt"; then
+  pass "18_upgrade_idempotent_version"
+else
+  fail "18_upgrade_idempotent_version" "version stamp drifted"
+fi
+
+# --- 19. Missing / legacy version marker handled without crash ---------------
+REPO19="${WORKDIR}/upgrade-legacy-marker"
+make_unity_repo "${REPO19}"
+mkdir -p "${REPO19}/docs" "${REPO19}/scripts" "${REPO19}/.cursor/rules"
+echo "LEGACY_STATUS" > "${REPO19}/docs/00-status.md"
+# No production-os-version.txt at all
+assert_exit_zero "19_upgrade_missing_marker" "${BOOTSTRAP}" --upgrade "${REPO19}"
+if grep -q 'toff-production-os 0.4.0' "${REPO19}/docs/production-os-version.txt" \
+  && grep -q 'LEGACY_STATUS' "${REPO19}/docs/00-status.md" \
+  && grep -q 'Upgrade summary: unknown ->' "${WORKDIR}/stdout.19_upgrade_missing_marker.txt"; then
+  pass "19_upgrade_missing_marker_ok"
+else
+  fail "19_upgrade_missing_marker_ok" "missing marker upgrade failed"
+fi
+# Loose legacy marker content
+REPO19B="${WORKDIR}/upgrade-loose-marker"
+make_unity_repo "${REPO19B}"
+mkdir -p "${REPO19B}/docs"
+printf 'Production OS version 0.2.0 installed\n' > "${REPO19B}/docs/production-os-version.txt"
+assert_exit_zero "19b_upgrade_loose_marker" "${BOOTSTRAP}" --upgrade "${REPO19B}"
+if grep -q 'toff-production-os 0.4.0' "${REPO19B}/docs/production-os-version.txt" \
+  && grep -q 'Upgrade summary: 0.2.0 ->' "${WORKDIR}/stdout.19b_upgrade_loose_marker.txt"; then
+  pass "19b_upgrade_loose_marker_ok"
+else
+  fail "19b_upgrade_loose_marker_ok" "loose legacy marker not parsed"
+fi
+
+# --- 20. --help documents --upgrade ------------------------------------------
+HELP_OUT="${WORKDIR}/stdout.20_help.txt"
+set +e
+"${BOOTSTRAP}" --help >"${HELP_OUT}" 2>"${WORKDIR}/stderr.20_help.txt"
+HELP_RC=$?
+set -e
+if [[ "${HELP_RC}" -eq 0 ]] && grep -q -- '--upgrade' "${HELP_OUT}"; then
+  pass "20_help_mentions_upgrade"
+else
+  fail "20_help_mentions_upgrade" "help missing --upgrade"
+fi
+
+# --- 21. Refuse hard-linked framework destination on --upgrade ---------------
+REPO21="${WORKDIR}/upgrade-hardlink"
+OUTSIDE21="${WORKDIR}/outside-hardlink"
+make_unity_repo "${REPO21}"
+mkdir -p "${REPO21}/.cursor/rules" "${REPO21}/scripts" "${REPO21}/docs" "${OUTSIDE21}"
+echo "OUTSIDE_VICTIM_CONTENT" > "${OUTSIDE21}/shared-rule.mdc"
+ln "${OUTSIDE21}/shared-rule.mdc" "${REPO21}/.cursor/rules/task-delivery.mdc"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-01-01T00:00:00Z\n' > "${REPO21}/docs/production-os-version.txt"
+assert_exit_nonzero "21_upgrade_hardlink_rejected" "${BOOTSTRAP}" --upgrade "${REPO21}"
+if grep -q 'OUTSIDE_VICTIM_CONTENT' "${OUTSIDE21}/shared-rule.mdc"; then
+  pass "21_hardlink_outside_untouched"
+else
+  fail "21_hardlink_outside_untouched" "hard-linked outside file was mutated"
+fi
+if stderr_contains "21_upgrade_hardlink_rejected" "multiply-linked"; then
+  pass "21_hardlink_error_message"
+else
+  fail "21_hardlink_error_message" "missing multiply-linked refusal"
+fi
+
+# --- 22. Refuse directory-shaped destination (nested cp follow) --------------
+REPO22="${WORKDIR}/upgrade-dir-dest"
+OUTSIDE22="${WORKDIR}/outside-dir-dest"
+make_unity_repo "${REPO22}"
+mkdir -p "${REPO22}/scripts" "${REPO22}/docs" "${OUTSIDE22}"
+# scripts/validate.sh is a DIRECTORY containing a symlink named after the source basename.
+mkdir -p "${REPO22}/scripts/validate.sh"
+echo "OUTSIDE_VALIDATE" > "${OUTSIDE22}/validate.sh"
+ln -s "${OUTSIDE22}/validate.sh" "${REPO22}/scripts/validate.sh/validate.sh"
+printf 'toff-production-os 0.2.0\nbootstrapped_utc 2026-01-01T00:00:00Z\n' > "${REPO22}/docs/production-os-version.txt"
+assert_exit_nonzero "22_upgrade_dir_dest_rejected" "${BOOTSTRAP}" --upgrade "${REPO22}"
+if grep -q 'OUTSIDE_VALIDATE' "${OUTSIDE22}/validate.sh"; then
+  pass "22_dir_dest_outside_untouched"
+else
+  fail "22_dir_dest_outside_untouched" "outside file mutated via nested directory destination"
+fi
+if stderr_contains "22_upgrade_dir_dest_rejected" "non-regular destination"; then
+  pass "22_dir_dest_error_message"
+else
+  fail "22_dir_dest_error_message" "missing non-regular refusal"
+fi
+
 echo ""
 echo "======== summary ========"
 echo "passed: ${PASS}"

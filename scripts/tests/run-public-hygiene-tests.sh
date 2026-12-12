@@ -125,10 +125,10 @@ fi
 
 # VERSION
 ver="$(tr -d '[:space:]' < "${OS_ROOT}/VERSION")"
-if [[ "${ver}" == "0.3.1" ]]; then
-  pass "version_0_3_1"
+if [[ "${ver}" == "0.4.0" ]]; then
+  pass "version_0_4_0"
 else
-  fail "version_0_3_1" "VERSION=${ver}"
+  fail "version_0_4_0" "VERSION=${ver}"
 fi
 
 # Bootstrap dry-run generated AGENTS must not contain portfolio names

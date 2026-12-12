@@ -4,7 +4,7 @@ An open-source workflow framework for AI-assisted Unity game development.
 
 Production OS gives Unity teams a portable process for working with AI coding agents: scoped tasks, human approval gates, honest validation evidence, and safe optional Unity Editor automation — without forcing a single game architecture.
 
-**Version:** 0.3.1
+**Version:** 0.4.0
 
 ## Features
 
@@ -28,6 +28,10 @@ cd toff-production-os
 
 # Install missing templates only (default: non-destructive)
 ./bootstrap/bootstrap.sh /absolute/path/to/your-unity-game
+
+# Upgrade an existing install (refresh framework files; preserve game docs / customized CI)
+./bootstrap/bootstrap.sh --upgrade --dry-run /absolute/path/to/your-unity-game
+./bootstrap/bootstrap.sh --upgrade /absolute/path/to/your-unity-game
 
 # Fill TODOs in generated AGENTS.md and docs, then review the diff
 ```
@@ -83,7 +87,7 @@ Bootstrap installs templates into a game repo. It never installs Unity packages,
 | [docs/unity-tooling.md](docs/unity-tooling.md) | Unity tooling contract, safety, evidence |
 | [docs/validation-strategy.md](docs/validation-strategy.md) | PASS / FAIL / BLOCKED / UNVERIFIED + UTF routes |
 | [docs/ci-android-unity6.md](docs/ci-android-unity6.md) | Unity 6000.3+ Android CI templates (`Unity.Licensing.Client`) |
-| [docs/v0.4-scope.md](docs/v0.4-scope.md) | Locked v0.4 scope (CI templates + `bootstrap --upgrade`) |
+| [docs/v0.4-scope.md](docs/v0.4-scope.md) | Locked v0.4 scope (CI templates + `bootstrap --upgrade`; shipped in 0.4.0) |
 | [docs/studio-vs-project.md](docs/studio-vs-project.md) | Framework vs game ownership |
 | [docs/roadmap.md](docs/roadmap.md) | Near-term / deferred work |
 | [AGENTS.md](AGENTS.md) | How agents maintain *this* framework repo |

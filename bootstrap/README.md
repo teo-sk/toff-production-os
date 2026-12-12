@@ -14,8 +14,13 @@ Install Production OS templates into a Unity game repository.
 # Install missing files only (default)
 ./bootstrap/bootstrap.sh /absolute/path/to/game-repo
 
-# Overwrite managed files
+# Upgrade an existing install (preview, then apply)
+./bootstrap/bootstrap.sh --upgrade --dry-run /absolute/path/to/game-repo
+./bootstrap/bootstrap.sh --upgrade /absolute/path/to/game-repo
+
+# Overwrite managed / project-owned files (destructive for those paths)
 ./bootstrap/bootstrap.sh --force /absolute/path/to/game-repo
+./bootstrap/bootstrap.sh --upgrade --force /absolute/path/to/game-repo
 
 # Regression tests (disposable fixtures only)
 ./bootstrap/tests/run-tests.sh
@@ -35,6 +40,19 @@ Install Production OS templates into a Unity game repository.
    (customize placeholders; set `UNITY_EMAIL` / `UNITY_PASSWORD` secrets — see `docs/ci-android-unity6.md`).  
 9. Writes `docs/production-os-version.txt` with framework version.  
 10. Prints a post-bootstrap report (verified vs inferred vs unknown).  
+
+### `--upgrade`
+
+Non-destructive upgrade for existing consumers (v0.2 / v0.3 / missing markers):
+
+1. Detects installed version from `docs/production-os-version.txt` (legacy / missing → `unknown`).  
+2. **Updates** framework-managed files (Cursor safety/coding rules, `scripts/validate.sh`, feature/ADR templates).  
+3. **Preserves** project-owned files (`AGENTS.md`, `unity-architecture.mdc`, game docs, customized Android CI) unless `--force`.  
+4. **Adds** newly introduced templates (e.g. Android CI workflow + `AndroidCiBuild.cs`) only when missing.  
+5. Updates the version stamp to the framework `VERSION` (idempotent when already current).  
+6. Prints an upgrade summary: `detected -> target | updated=N added=N preserved=N`.  
+
+`--upgrade --dry-run` prints the same plan with **zero** writes.
 
 **Never** runs against the Production OS repo itself.  
 **Never** installs Unity packages (including Pipeline) or edits gameplay code / scenes / assets / `ProjectSettings`.  
@@ -63,11 +81,13 @@ Install Production OS templates into a Unity game repository.
 
 - `--dry-run` prints the planned actions and report only.
 - It performs **no writes** to the target (no files, directories, or marker updates).
+- Works with `--upgrade` (prints update / add / preserve plan).
 
 ### Existing-file protection
 
-- Default mode **skips** existing managed files (including game-specific `AGENTS.md` and `.cursor/rules`).
-- `--force` may overwrite those managed paths **only after** destination safety checks pass.
+- Default install mode **skips** existing managed files (including game-specific `AGENTS.md` and `.cursor/rules`).
+- `--upgrade` refreshes framework-managed files but **preserves** project-owned paths unless `--force`.
+- `--force` may overwrite those paths **only after** destination safety checks pass.
 - `--force` cannot be used to escape the target via symlinks or path tricks.
 
 ### Verified vs inferred configuration
@@ -87,8 +107,8 @@ The report lists verified, inferred, and unknown values explicitly. Weak heurist
 - **TOCTOU:** Safety checks run immediately before each write. A concurrent process could still replace a path component with a symlink between check and write. Run against trusted local directories; do not race the bootstrap.
 - Physical containment uses `realpath` / `python3` canonicalization; exotic network filesystems may differ.
 - Missing Unity metadata is reported honestly; templates may still be installed for docs/rules onboarding.
-- No automatic upgrade / three-way merge for customized consumer files beyond re-running with careful `--force` review.
-- Existing **v0.2** projects do **not** require migration for v0.3. To manually adopt new templates (updated Unity tooling safety wording, tooling completion report): `--dry-run`, then selective copy or `--force` with human review of diffs.
+- Upgrade uses selective file classes, not a full three-way merge of arbitrarily customized consumer files. Review `--upgrade --dry-run` output; use `--force` only after inspecting diffs for project-owned paths.
+- Existing **v0.2** / **v0.3** projects can adopt 0.4.0 via `--upgrade` (framework refresh + missing Android CI templates). Prefer `--upgrade --dry-run` first.
 
 ## Optional Unity capability detection
 
